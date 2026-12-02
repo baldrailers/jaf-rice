@@ -23,14 +23,15 @@ thread_local! {
     static START: RefCell<Option<Section>> = const { RefCell::new(None) };
 }
 
-/// Open the window, on `section` if given ("windows", "bar", "drawers",
-/// "rail", "palette").
+/// Open the window, on `section` if given ("windows", "shape", "bar",
+/// "drawers", "rail", "palette").
 pub fn run(section: Option<&str>) -> i32 {
     let start = section.and_then(|s| {
         let s = s.to_ascii_lowercase();
         Section::ALL.into_iter().find(|x| {
             x.title().to_ascii_lowercase().starts_with(&s)
                 || (*x == Section::Drawers && (s == "drawers" || s == "zones"))
+                || (*x == Section::Shape && s == "shape")
         })
     });
     START.with(|t| *t.borrow_mut() = start);
@@ -146,6 +147,12 @@ impl App {
             None
         };
         self.section.set(section);
+        // The theme may have changed since: the shape page is per theme.
+        if section == Section::Shape {
+            let (theme, base) = crate::settings::shape_info();
+            let mut ctx = self.ctx.borrow_mut();
+            (ctx.theme, ctx.shape_base) = (theme, base);
+        }
         let page = self.page(section);
         self.content.set_child(Some(&page));
         if let Some(v) = old_scroll {
@@ -200,6 +207,19 @@ impl App {
             if section == Section::Windows {
                 g.set_description(Some(&note));
             }
+        }
+        if section == Section::Shape
+            && let Some((_, g)) = groups.first()
+        {
+            let theme = self.ctx.borrow().theme.clone();
+            let note = if theme.is_empty() {
+                "jaf-window-shape isn't installed, so there is nothing to change here.".to_string()
+            } else {
+                format!(
+                    "For the {theme} theme: each theme starts from its own shape, and a reset puts that back. Applies at once to every window."
+                )
+            };
+            g.set_description(Some(&note));
         }
         page
     }
@@ -823,6 +843,11 @@ fn group_of(st: &Setting) -> (&'static str, Option<&'static str>) {
             | "windows.spinOnBattery"
             | "windows.gridHideBorder" => ("Border", None),
             _ => ("Windows", None),
+        },
+        Section::Shape => match k {
+            "shape.corners" | "shape.size" => ("Corners", None),
+            "shape.shadow" | "shape.shadowOffset" | "shape.halftone" => ("Shadow", None),
+            _ => ("Border", None),
         },
         Section::BarFrame => {
             if k.starts_with("frame.") {

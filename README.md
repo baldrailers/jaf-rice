@@ -24,6 +24,7 @@ jaf-rice reset KEY [--machine]
 | Section | What | File |
 | --- | --- | --- |
 | Windows | accent glow (size, strength), border spin (speed, on battery), dim, group tab height, grid themes' brackets | `rice.json` |
+| Window shape | for the current theme: corners (round, square, two or four cut), corner size, border style (solid, dots, dashes, brackets), width, spacing, bracket length, shadow style (theme, none, hard, halftone), offset, halftone size. Defaults are the theme's own `window-shape.json`; a reset puts it back. Needs omarchy-config's `jaf-window-shape`, which bakes them into Hyprland's shaders | `rice.json` `windowShape.<theme>` |
 | Bar & frame | bar edge now and by default, joined frame (always / rail / off), background (opaque / glassy / none) and glass opacity, auto-hide, islands; frame width and corners | `shell.json` (default edge: `rice.json`) |
 | Edges & corners | what each screen edge and corner does (dashboard, session, overview, notifications, apps strip, glance at the widgets, palette, quick settings, power, system menu, apps, widgets, lock, a command, or nothing) and the commands; the same zones on a zen workspace (`auto`: the bar's edge peeks the bar) and a zen toggle; dashboard and session drawer on/off; hover and close delays, hot corner size, edge spans, dashboard width; open either drawer | `shell.json` (jaf.frame) |
 | Rail | stats on the rail, app icons per workspace, rail clock, which widgets show on the rail | `shell.json` (bar layout) |

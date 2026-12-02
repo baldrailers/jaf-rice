@@ -32,7 +32,7 @@ use settings::{Ctx, FileId, Kind};
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
-    /// Open the window on this section: windows, bar, edges (or drawers), rail, palette.
+    /// Open the window on this section: windows, shape, bar, edges (or drawers), rail, palette.
     #[arg(long)]
     section: Option<String>,
 }

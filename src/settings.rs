@@ -11,6 +11,7 @@ use std::fs;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Windows,
+    Shape,
     BarFrame,
     Drawers,
     Rail,
@@ -18,8 +19,9 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::Windows,
+        Section::Shape,
         Section::BarFrame,
         Section::Drawers,
         Section::Rail,
@@ -28,6 +30,7 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::Windows => "Windows",
+            Section::Shape => "Window shape",
             Section::BarFrame => "Bar & frame",
             Section::Drawers => "Edges & corners",
             Section::Rail => "Rail",
@@ -36,7 +39,7 @@ impl Section {
     }
     pub fn file(self) -> &'static str {
         match self {
-            Section::Windows => "rice.json",
+            Section::Windows | Section::Shape => "rice.json",
             Section::Palette => "jaf-palette.json",
             _ => "shell.json",
         }
@@ -101,6 +104,10 @@ pub enum Store {
     RailShow {
         id: String,
     },
+    /// rice.json .windowShape.<current theme>.<key>: per-theme overrides of
+    /// the window shape (bin/jaf-window-shape in omarchy-config), whose
+    /// default is the theme's own window-shape.json.
+    Shape(String),
     /// jaf-palette.json top-level path.
     Palette(Vec<String>),
     PaletteProvider(String),
@@ -204,6 +211,33 @@ pub struct Ctx {
     /// `omarchy-bar`, to set the bar background with; None writes shell.json
     /// directly. JAF_RICE_OMARCHY_BAR overrides ("" = none), for tests.
     pub bar_cmd: Option<String>,
+    /// The current theme and its window shape without your overrides (the
+    /// defaults plus the theme's window-shape.json), from
+    /// `jaf-window-shape --json`; empty where that isn't installed.
+    pub theme: String,
+    pub shape_base: Value,
+}
+
+/// (theme, window shape without overrides) from `jaf-window-shape --json`.
+/// JAF_RICE_SHAPE replaces the command's output, for tests.
+pub fn shape_info() -> (String, Value) {
+    let out = match std::env::var("JAF_RICE_SHAPE") {
+        Ok(v) => v,
+        Err(_) => std::process::Command::new("jaf-window-shape")
+            .arg("--json")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default(),
+    };
+    let v: Value = serde_json::from_str(&out).unwrap_or(json!({}));
+    let theme = v
+        .get("theme")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    (theme, v.get("base").cloned().unwrap_or(json!({})))
 }
 
 /// Where `omarchy-bar` is, if anywhere.
@@ -246,6 +280,7 @@ impl Ctx {
         let shell = JsonFile::load(paths.shell())?;
         let palette = JsoncFile::load(paths.palette());
         let providers = discover_providers(&paths);
+        let (theme, shape_base) = shape_info();
         // omarchy-bar always edits $HOME/.config/omarchy/shell.json, so only
         // use it when that's the file being edited here.
         let home_shell = std::env::var_os("HOME")
@@ -264,6 +299,8 @@ impl Ctx {
             providers,
             machine_scope: false,
             bar_cmd,
+            theme,
+            shape_base,
         })
     }
 
@@ -273,6 +310,7 @@ impl Ctx {
         self.shell = JsonFile::load(self.paths.shell())?;
         self.palette = JsoncFile::load(self.paths.palette());
         self.providers = discover_providers(&self.paths);
+        (self.theme, self.shape_base) = shape_info();
         Ok(())
     }
 
@@ -377,6 +415,88 @@ impl Ctx {
             rice(&["windows", "gridHideBorder"]),
             json!(true),
         );
+
+        // ---- Window shape (rice.json .windowShape.<theme>, baked into
+        // Hyprland's shaders by jaf-window-shape) ----
+        let base = self.shape_base.clone();
+        let shape_default = |k: &str, d: Value| base.get(k).cloned().unwrap_or(d);
+        let choice = |xs: &[&str]| Kind::Choice(xs.iter().map(|x| s(x)).collect());
+        let shape: [(&str, &str, &str, Kind, Value); 9] = [
+            (
+                "corners",
+                "Corners",
+                "round; square; cut2 cuts the top-left and bottom-right at 45 degrees and squares the other two; cut4 cuts all four.",
+                choice(&["round", "square", "cut2", "cut4"]),
+                json!("round"),
+            ),
+            (
+                "size",
+                "Corner size",
+                "The corner radius, or how far a cut reaches along each edge, px.",
+                int(0, 80, 1),
+                json!(10),
+            ),
+            (
+                "border",
+                "Border style",
+                "solid; dots (round dots as wide as the border); dashes; brackets (the border only round the corners).",
+                choice(&["solid", "dots", "dashes", "brackets"]),
+                json!("solid"),
+            ),
+            (
+                "borderWidth",
+                "Border width",
+                "px. 0 keeps the theme's. Dots look best at 3 or more.",
+                int(0, 16, 1),
+                json!(0),
+            ),
+            (
+                "spacing",
+                "Dot and dash spacing",
+                "Distance from one dot or dash to the next, px. Each edge evens it out so a dot sits on every corner.",
+                int(3, 60, 1),
+                json!(10),
+            ),
+            (
+                "bracket",
+                "Bracket length",
+                "How far each corner bracket runs along the edges, px past the corner.",
+                int(4, 400, 2),
+                json!(40),
+            ),
+            (
+                "shadow",
+                "Shadow style",
+                "theme (the theme's shadow or the accent glow); none; hard (a solid copy of the window in the accent, offset down and right); halftone (the shadow as print dots).",
+                choice(&["theme", "none", "hard", "halftone"]),
+                json!("theme"),
+            ),
+            (
+                "shadowOffset",
+                "Hard shadow offset",
+                "How far the hard shadow sits down and right, px.",
+                int(1, 40, 1),
+                json!(8),
+            ),
+            (
+                "halftone",
+                "Halftone dot size",
+                "Distance between halftone dots, px.",
+                int(3, 30, 1),
+                json!(6),
+            ),
+        ];
+        for (k, label, help, kind, d) in shape {
+            add(
+                &format!("shape.{k}"),
+                Shape,
+                label,
+                help,
+                kind,
+                Store::Shape(s(k)),
+                shape_default(k, d),
+            );
+        }
 
         // ---- Bar & frame ----
         let edges = Kind::Choice(vec![s("top"), s("right"), s("bottom"), s("left")]);
@@ -951,6 +1071,10 @@ impl Ctx {
                     },
                 )
             }
+            Store::Shape(k) => found(
+                get_path(&self.rice.value, &["windowShape", &self.theme, k]).cloned(),
+                Source::File,
+            ),
             Store::Palette(p) => {
                 let pr: Vec<&str> = p.iter().map(|x| x.as_str()).collect();
                 found(get_path(&self.palette.value(), &pr).cloned(), Source::File)
@@ -1058,7 +1182,7 @@ impl Ctx {
 
     pub fn file_of(st: &Setting) -> Option<FileId> {
         match st.store {
-            Store::Rice(_) => Some(FileId::Rice),
+            Store::Rice(_) | Store::Shape(_) => Some(FileId::Rice),
             Store::ShellBar(_)
             | Store::ShellBarFused
             | Store::ShellBarBackground
@@ -1084,6 +1208,17 @@ impl Ctx {
                     set_path(&mut self.rice.value, &["version"], json!(1));
                 }
                 set_path(&mut self.rice.value, &fr, v);
+                self.rice.save()?
+            }
+            Store::Shape(k) => {
+                if self.theme.is_empty() {
+                    bail!("no current theme (is jaf-window-shape installed?)");
+                }
+                if self.rice.value.get("version").is_none() {
+                    set_path(&mut self.rice.value, &["version"], json!(1));
+                }
+                let theme = self.theme.clone();
+                set_path(&mut self.rice.value, &["windowShape", &theme, k], v);
                 self.rice.save()?
             }
             Store::ShellBar(k) => {
@@ -1195,6 +1330,23 @@ impl Ctx {
                 // then machines.<host>), but keep the top-level blocks.
                 for depth in (2..fr.len()).rev() {
                     let parent = &fr[..depth];
+                    if get_path(&self.rice.value, parent)
+                        .and_then(Value::as_object)
+                        .is_some_and(|o| o.is_empty())
+                    {
+                        remove_path(&mut self.rice.value, parent);
+                    }
+                }
+                Ok(if self.rice.save()? {
+                    Some(FileId::Rice)
+                } else {
+                    None
+                })
+            }
+            Store::Shape(k) => {
+                let theme = self.theme.clone();
+                remove_path(&mut self.rice.value, &["windowShape", &theme, k]);
+                for parent in [&["windowShape", theme.as_str()][..], &["windowShape"][..]] {
                     if get_path(&self.rice.value, parent)
                         .and_then(Value::as_object)
                         .is_some_and(|o| o.is_empty())
@@ -1589,6 +1741,34 @@ mod tests {
             .collect();
         assert_eq!(diff, vec![("      \"width\": 6", "      \"width\": 8")]);
         assert_eq!(SHELL.lines().count(), after.lines().count());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn window_shape_per_theme() {
+        let (mut ctx, dir) = tree("shape", SHELL, RICE, PAL);
+        ctx.theme = "nothing".into();
+        ctx.shape_base = json!({ "corners": "cut2", "size": 36 });
+        // The theme's own values are the defaults.
+        let corners = ctx.find("shape.corners").unwrap();
+        assert_eq!(ctx.get(&corners), (json!("cut2"), Source::Default));
+        let border = ctx.find("shape.border").unwrap();
+        assert_eq!(ctx.get(&border), (json!("solid"), Source::Default));
+        assert!(ctx.set(&border, json!("sparkles")).is_err());
+        ctx.set(&border, json!("dots")).unwrap();
+        let size = ctx.find("shape.size").unwrap();
+        ctx.set(&size, json!(500)).unwrap();
+        assert_eq!(
+            get_path(&ctx.rice.value, &["windowShape", "nothing"]),
+            Some(&json!({ "border": "dots", "size": 80 }))
+        );
+        // Another theme doesn't see them.
+        ctx.theme = "tron".into();
+        assert_eq!(ctx.get(&border).1, Source::Default);
+        ctx.theme = "nothing".into();
+        ctx.reset(&border).unwrap();
+        ctx.reset(&size).unwrap();
+        assert_eq!(ctx.rice.value.get("windowShape"), None);
         let _ = fs::remove_dir_all(dir);
     }
 
